@@ -74,6 +74,13 @@ npm run build   # depois de cada edição no index.html
 
 Não edite à mão o bloco `<style>` nem os hashes da CSP: eles são regenerados a cada build.
 
+### Vercel + Neon
+
+Com **Root Directory = `api`** a API só enxerga a pasta `api/`, por isso `npm run build` também grava `api/index.html`
+(cópia do `index.html`; um teste confere que são iguais). Variáveis: `DATABASE_URL` (Neon), `SECRET_KEY`,
+`APP_ENV=production`, `TRUSTED_PROXY_HOPS=1` e, só na demo pública, `SEED_DEMO=true` e `DEMO_PASSWORD`. Rode
+`alembic upgrade head` uma vez contra o banco; rode a suíte em PostgreSQL com `TEST_DATABASE_URL=postgresql://... pytest`.
+
 ## Hospedagem
 
 - **GitHub Pages:** funciona, mas não aceita cabeçalhos HTTP personalizados. O código anti-iframe do
