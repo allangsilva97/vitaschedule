@@ -2,7 +2,8 @@ import os
 import tempfile
 
 _db = os.path.join(tempfile.mkdtemp(), "t.db")
-os.environ["DATABASE_URL"] = f"sqlite:///{_db}"
+# SQLite por padrão; TEST_DATABASE_URL roda a suíte em outro banco (ex.: um PostgreSQL descartável).
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db}"
 os.environ["SEED_DEMO"] = "true"
 
 import pytest  # noqa: E402
@@ -154,3 +155,14 @@ def test_lookup_throttle_not_bypassed_by_forged_forwarded_for(client, monkeypatc
     codes = [client.post("/api/appointments/lookup", json=body, headers={**H, "X-Forwarded-For": f"9.9.9.{i}"}).status_code
              for i in range(6)]
     assert codes[:5] == [404] * 5 and codes[5] == 429
+
+
+def test_api_copy_of_index_matches_root():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    assert (root / "api" / "index.html").read_bytes() == (root / "index.html").read_bytes(),         "rode `npm run build` na raiz: api/index.html é cópia do index.html"
+
+
+def test_index_is_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "VitaSchedule" in r.text

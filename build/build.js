@@ -10,6 +10,7 @@
  *   2. Calcula o SHA-256 do <script> inline e do <style> embutido.
  *   3. Grava esses hashes na Content-Security-Policy (script-src e style-src), sem 'unsafe-inline'.
  *   4. Confere a sintaxe do script da aplicação.
+ *   5. Copia o resultado para api/index.html (deploys com Root Directory = api).
  *
  * Uso alternativo: node build.js "C:\caminho\outro-arquivo.html"
  */
@@ -72,6 +73,11 @@ catch (e) { fail('Erro de sintaxe no script da aplicação: ' + e.message); }
 
 fs.writeFileSync(HTML, html, 'utf8');
 fs.rmSync(TMP, { recursive: true, force: true });
+
+// 5) Cópia para api/index.html: hospedagens com "Root Directory = api" (Vercel) só enxergam essa pasta.
+//    api/tests/test_api.py confere que as duas cópias são idênticas.
+const defaultTarget = path.resolve(__dirname, '..', 'index.html');
+if (HTML === defaultTarget) fs.copyFileSync(HTML, path.resolve(__dirname, '..', 'api', 'index.html'));
 
 console.log('\nOK  ' + HTML);
 console.log('    CSS embutido : ' + (css.length / 1024).toFixed(1) + ' KB');

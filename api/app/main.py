@@ -8,8 +8,16 @@ from fastapi.responses import FileResponse, JSONResponse
 from .api import router
 from .seed import seed
 
-# index.html fica na raiz do repositório (ou em /app/static dentro do container)
-ROOT = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parents[2]))
+def _find_index() -> Path:
+    """index.html fica na raiz do repositório; com Root Directory = api (Vercel) só existe a cópia api/index.html."""
+    here = Path(__file__).resolve()
+    for folder in (os.environ.get("STATIC_DIR"), here.parents[2], here.parents[1]):
+        if folder and (Path(folder) / "index.html").is_file():
+            return Path(folder) / "index.html"
+    return here.parents[2] / "index.html"
+
+
+INDEX_HTML = _find_index()
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -49,4 +57,4 @@ async def guard(request: Request, call_next):
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(ROOT / "index.html", media_type="text/html")
+    return FileResponse(INDEX_HTML, media_type="text/html")
