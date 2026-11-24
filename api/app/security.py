@@ -12,10 +12,19 @@ SESSION_MINUTES = 15  # mesmo prazo de inatividade do front
 _ALGO = "HS256"
 
 
+def is_production() -> bool:
+    """APP_ENV=production, or a hosting platform that sets its own marker (Vercel, Render).
+
+    A platform deploy without APP_ENV must not fall back to the public development key: anyone who knows that
+    key can sign a session cookie for any account, including the administrator's.
+    """
+    return os.environ.get("APP_ENV") == "production" or bool(os.environ.get("VERCEL") or os.environ.get("RENDER"))
+
+
 def secret_key() -> str:
     key = os.environ.get("SECRET_KEY")
     if not key:
-        if os.environ.get("APP_ENV") == "production":
+        if is_production():
             raise RuntimeError("SECRET_KEY é obrigatório em produção")
         key = "dev-only-insecure-key-change-me-0123456789"
     return key

@@ -12,12 +12,12 @@ from sqlalchemy.orm import Session
 from . import validators as v
 from .db import get_db
 from .models import Appointment, AuditLog, BlockedSlot, Doctor, PatientRecord, User
-from .security import (SESSION_COOKIE, SESSION_MINUTES, Throttle, hash_password, make_token, read_token,
-                       verify_password)
+from .security import (SESSION_COOKIE, SESSION_MINUTES, Throttle, hash_password, is_production, make_token,
+                       read_token, verify_password)
 
 router = APIRouter(prefix="/api")
 
-PRODUCTION = os.environ.get("APP_ENV") == "production"
+PRODUCTION = is_production()
 DEMO = os.environ.get("SEED_DEMO", "").lower() in ("1", "true", "yes")
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "Vita#Demo2026")
 ROLES = {"Patient", "Reception", "Doctor", "Admin"}

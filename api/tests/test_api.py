@@ -166,3 +166,19 @@ def test_api_copy_of_index_matches_root():
 def test_index_is_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "VitaSchedule" in r.text
+
+
+def test_index_answers_head_for_health_checks(client):
+    # Hosting platforms probe with HEAD; a 405 there looks like an outage.
+    assert client.head("/").status_code == 200
+
+
+def test_platform_without_app_env_refuses_dev_key(monkeypatch):
+    from app.security import secret_key
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    with pytest.raises(RuntimeError):
+        secret_key()
+    monkeypatch.delenv("VERCEL")
+    assert secret_key()  # local development keeps its default key

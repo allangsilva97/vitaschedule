@@ -55,6 +55,6 @@ async def guard(request: Request, call_next):
     return response
 
 
-@app.get("/", include_in_schema=False)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD: hosting health checks probe with it
 def index():
     return FileResponse(INDEX_HTML, media_type="text/html")
