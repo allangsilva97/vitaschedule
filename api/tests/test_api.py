@@ -168,6 +168,44 @@ def test_index_is_served(client):
     assert r.status_code == 200 and "VitaSchedule" in r.text
 
 
+def test_patient_reschedules_own_appointment(client):
+    from app.api import login_throttle
+    login_throttle.locked.clear()  # test_login_throttle locks the test client's address for a minute
+    login_throttle.fails.clear()
+    assert login(client, "paciente@vitamed.com").status_code == 200
+    doc = client.get("/api/doctors").json()[2]
+    d1 = next_date(doc)
+    first = client.post("/api/appointments", json={"doctorId": doc["id"], "phone": "(11) 91234-5678",
+                                                   "email": "paciente@vitamed.com", "insurance": "Particular",
+                                                   "date": d1, "time": doc["slots"][0], "consent": True}, headers=H)
+    assert first.status_code == 201, first.text
+    proto = first.json()["protocol"]
+
+    d2 = v.add_days(d1, 1)
+    while v.weekday_js(d2) not in doc["days"]:
+        d2 = v.add_days(d2, 1)
+    url = f"/api/appointments/{proto}/reschedule"
+    assert client.post(url, json={"date": d1, "time": doc["slots"][0]}, headers=H).status_code == 422  # mesmo horário
+    assert client.post(url, json={"date": d2, "time": "11:11"}, headers=H).status_code == 422  # fora da grade
+    assert client.post("/api/appointments/VIT-0000/reschedule", json={"date": d2, "time": doc["slots"][1]},
+                       headers=H).status_code == 404
+
+    moved = client.post(url, json={"date": d2, "time": doc["slots"][1]}, headers=H)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["date"] == d2 and moved.json()["time"] == doc["slots"][1]
+    assert moved.json()["id"] == proto  # mesmo protocolo
+    busy = client.get("/api/doctors").json()
+    busy = next(d for d in busy if d["id"] == doc["id"])["busy"]
+    assert [d2, doc["slots"][1]] in busy and [d1, doc["slots"][0]] not in busy
+
+    # o horário antigo ficou livre: outro agendamento ocupa ele, e remarcar para lá deve dar 409
+    again = client.post("/api/appointments", json={"doctorId": doc["id"], "phone": "(11) 91234-5678",
+                                                   "email": "paciente@vitamed.com", "insurance": "Particular",
+                                                   "date": d1, "time": doc["slots"][0], "consent": True}, headers=H)
+    assert again.status_code == 201, again.text
+    assert client.post(url, json={"date": d1, "time": doc["slots"][0]}, headers=H).status_code == 409
+
+
 def test_index_answers_head_for_health_checks(client):
     # Hosting platforms probe with HEAD; a 405 there looks like an outage.
     assert client.head("/").status_code == 200

@@ -16,7 +16,7 @@
     -->
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'none';
-        script-src 'sha256-jR40LyUxyL+h+tCKs+7/pl1I/eS6KhgfJJ3xpbCu7Wk=';
+        script-src 'sha256-FM1RVkDPjN/GRIPwFBgqYsN/2iRKQEt5ppOjsZR7G2Y=';
         style-src 'sha256-fw4TLH7PY620djIRiJ+5+hZ+Q/AAFj+mnyniGsntc6A=' https://cdnjs.cloudflare.com https://fonts.googleapis.com;
         font-src https://cdnjs.cloudflare.com https://fonts.gstatic.com;
         img-src data:;
@@ -1070,7 +1070,7 @@
                                                 <td class="py-3"><span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-600">${esc(a.status)}</span>${a.reminderDate ? `<div class="text-[10px] text-slate-400 mt-1"><i class="fa-regular fa-bell"></i> Lembrete: ${esc(brDate(a.reminderDate))}</div>` : ''}</td>
                                                 <td class="py-3 text-right space-x-2">
                                                     ${CANCELLABLE_STATUSES.has(a.status)
-                                                        ? `<button type="button" data-action="reschedule" class="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-xs font-semibold rounded-lg">Remarcar</button>
+                                                        ? `<button type="button" data-action="reschedule" data-id="${esc(a.id)}" class="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-xs font-semibold rounded-lg">Remarcar</button>
                                                            <button type="button" data-action="cancel-appt" data-id="${esc(a.id)}" class="px-2.5 py-1 bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-100 text-xs font-semibold rounded-lg">Cancelar</button>`
                                                         : ''}
                                                 </td>
@@ -1083,6 +1083,71 @@
                     </div>
                 </div>
             `;
+        }
+
+        // Remarcar: o paciente escolhe outro dia/horário do MESMO profissional; o servidor revalida tudo.
+        function openRescheduleModal(protocol) {
+            if (!requireRole('Patient')) return;
+            const a = state.appointments.find((x) => x.id === protocol);
+            const doc = a && state.doctors.find((d) => d.id === a.doctorId);
+            if (!a || !doc) return showToast('Consulta não encontrada. Atualize a página e tente de novo.', 'error');
+            const inputCls = 'w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm';
+            const labelCls = 'block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1';
+            $('booking-modal-content').innerHTML = `
+                <button type="button" data-action="close-modal" data-modal="booking-modal" aria-label="Fechar" class="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+                <div class="mb-5">
+                    <h3 class="text-lg font-bold">Remarcar consulta ${esc(a.id)}</h3>
+                    <p class="text-xs text-slate-500">${esc(doc.name)} · atualmente: ${esc(brDate(a.date))} às ${esc(a.time)}</p>
+                </div>
+                <form data-submit="confirm-reschedule" class="space-y-4">
+                    <input type="hidden" name="protocol" value="${esc(a.id)}">
+                    <input type="hidden" name="doctorId" value="${Number(doc.id)}">
+                    <p class="text-xs text-slate-500 dark:text-slate-400"><i class="fa-regular fa-calendar-check"></i> Atende: <strong>${esc(workDaysLabel(doc))}</strong>. Só aparecem datas e horários livres.</p>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="${labelCls}" for="resched-date">Nova data</label>
+                            <select id="resched-date" name="date" data-change="booking-date" required class="${inputCls}">${dateOptionsHTML(doc)}</select>
+                        </div>
+                        <div>
+                            <label class="${labelCls}" for="resched-time">Novo horário</label>
+                            <select id="resched-time" name="time" required class="${inputCls}">${timeOptionsHTML(doc, availableDates(doc, 1)[0] || '')}</select>
+                        </div>
+                    </div>
+                    <p id="book-error" role="alert" class="hidden text-xs font-medium text-rose-600 dark:text-rose-400"></p>
+                    <div class="flex justify-end gap-3 pt-2">
+                        <button type="button" data-action="close-modal" data-modal="booking-modal" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-500 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-sm font-medium">Voltar</button>
+                        <button type="submit" class="px-6 py-2 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl text-sm transition shadow-md">Confirmar remarcação</button>
+                    </div>
+                </form>
+            `;
+            openModal('booking-modal');
+        }
+
+        let rescheduleInFlight = false;
+        async function handleConfirmReschedule(form) {
+            if (rescheduleInFlight) return;
+            const errBox = $('book-error');
+            clearFormError(errBox);
+            const fd = new FormData(form);
+            const protocol = String(fd.get('protocol') || '');
+            const date = String(fd.get('date') || '');
+            const time = String(fd.get('time') || '');
+            if (!isValidISODate(date) || !time) return showFormError(errBox, 'Selecione uma data e um horário disponíveis.');
+            rescheduleInFlight = true;
+            try {
+                await api('POST', `/appointments/${encodeURIComponent(protocol)}/reschedule`, { date, time });
+                closeModal('booking-modal');
+                try { await refreshData(); } catch (_) { /* a tela atualiza no próximo carregamento */ }
+                showMessageBox('Consulta Remarcada', `A consulta ${protocol} foi remarcada para ${brDate(date)} às ${time}.`, 'fa-calendar-check');
+            } catch (e) {
+                showFormError(errBox, e.message);
+                return;
+            } finally {
+                rescheduleInFlight = false;
+            }
+            render();
         }
 
         async function cancelAppointment(id) {
@@ -1391,7 +1456,7 @@
             'book': (el) => openBookingModal(Number(el.dataset.doctorId)),
             'book-new': () => { if (requireRole('Reception')) openBookingModal(null); },
             'filter-doctors': () => filterDoctorsList(),
-            'reschedule': () => showMessageBox('Reagendar Consulta', 'Entre em contato com a recepção ou cancele para remarcar.', 'fa-calendar-days'),
+            'reschedule': (el) => openRescheduleModal(el.dataset.id),
             'cancel-appt': (el) => {
                 const id = el.dataset.id;
                 showConfirm('Cancelar consulta?', `Deseja cancelar a consulta ${id}?`, () => cancelAppointment(id));
@@ -1412,6 +1477,7 @@
         const submitHandlers = {
             'login': (form) => { handleLogin(form); },
             'confirm-booking': handleConfirmBooking,
+            'confirm-reschedule': handleConfirmReschedule,
             'public-status': checkPublicStatus,
             'block-time': handleBlockTime
         };

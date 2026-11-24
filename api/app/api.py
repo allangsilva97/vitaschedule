@@ -170,7 +170,8 @@ def doctors(db: DB):
 # Agendamentos
 # --------------------------------------------------------------------------
 def appt_out(a: Appointment) -> dict:
-    return {"id": a.id, "ownerId": a.owner_id, "patientName": a.patient_name, "cpfMasked": v.mask_cpf(a.patient_cpf),
+    return {"id": a.id, "ownerId": a.owner_id, "doctorId": a.doctor_id, "patientName": a.patient_name,
+            "cpfMasked": v.mask_cpf(a.patient_cpf),
             "doctorName": a.doctor.name, "specialty": a.doctor.specialty, "date": a.date, "time": a.time,
             "status": a.status, "insurance": a.insurance, "authorizationStatus": a.authorization_status,
             "type": a.type, "reminderDate": a.reminder_date}
@@ -294,6 +295,56 @@ def cancel_appointment(protocol: str, user: Annotated[User, Depends(require("Pat
     a.status = "Cancelado"
     audit(db, user, "Agendamento cancelado", a.id)
     db.commit()
+    return appt_out(a)
+
+
+class RescheduleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: str = Field(max_length=10)
+    time: str = Field(max_length=5)
+
+
+@router.post("/appointments/{protocol}/reschedule")
+def reschedule_appointment(protocol: str, body: RescheduleIn, user: Annotated[User, Depends(require("Patient"))],
+                           db: DB):
+    """Moves the patient's own appointment to another free slot of the same doctor (same rules as booking)."""
+    a = db.get(Appointment, protocol)
+    if not a or a.owner_id != user.id:  # propriedade conferida mesmo conhecendo o protocolo
+        audit(db, user, "Acesso negado", "remarcação de agendamento de terceiro")
+        db.commit()
+        raise err(404, "Agendamento não encontrado.")
+    if a.status not in v.CANCELLABLE:
+        raise err(409, "Este agendamento não pode mais ser remarcado.")
+    doc = db.get(Doctor, a.doctor_id)
+    today = v.today().isoformat()
+    if not v.valid_iso(body.date):
+        raise err(422, "Selecione uma data válida.")
+    if body.date < today:
+        raise err(422, "A data da consulta não pode estar no passado.")
+    if body.date > v.add_days(today, 365):
+        raise err(422, "Agendamentos são aceitos em até 12 meses.")
+    if body.time not in v.SLOT_VALUES or body.time not in doc.slots:
+        raise err(422, "O profissional não atende neste horário.")
+    if v.weekday_js(body.date) not in doc.days:
+        raise err(422, "O profissional não atende neste dia da semana.")
+    if body.date == today and body.time <= v.now_hm():
+        raise err(422, "Este horário já passou. Escolha outro.")
+    if (body.date, body.time) == (a.date, a.time):
+        raise err(422, "Escolha um dia ou horário diferente do atual.")
+    if db.scalar(select(BlockedSlot.id).where(BlockedSlot.doctor_id == doc.id, BlockedSlot.start <= body.date,
+                                              BlockedSlot.end >= body.date)):
+        raise err(409, "O profissional não atende nesta data (agenda bloqueada).")
+
+    previous = f"{a.date} {a.time}"
+    reminder = v.add_days(body.date, -1)
+    a.date, a.time = body.date, body.time
+    a.reminder_date = reminder if reminder >= today else None
+    audit(db, user, "Agendamento remarcado", f"{a.id}: {previous} -> {body.date} {body.time}")
+    try:
+        db.commit()
+    except IntegrityError:  # o horário novo foi ocupado entre a consulta à agenda e a gravação
+        db.rollback()
+        raise err(409, "Este horário já está ocupado. Escolha outro.")
     return appt_out(a)
 
 
