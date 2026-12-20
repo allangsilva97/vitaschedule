@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -12,15 +12,16 @@ from sqlalchemy.orm import Session
 from . import validators as v
 from .db import get_db
 from .models import Appointment, AuditLog, BlockedSlot, Doctor, PatientRecord, User
-from .security import (SESSION_COOKIE, SESSION_MINUTES, Throttle, hash_password, is_production, make_token,
-                       read_token, verify_password)
+from .security import (SESSION_COOKIE, SESSION_MINUTES, Throttle, is_production, make_token, read_token,
+                       verify_password)
 
 router = APIRouter(prefix="/api")
 
 PRODUCTION = is_production()
+MAX_ID = 2**31 - 1  # as chaves são INTEGER no PostgreSQL; um id maior que isso na consulta virava erro 500
+UserId = Annotated[int, Path(ge=1, le=MAX_ID)]
 DEMO = os.environ.get("SEED_DEMO", "").lower() in ("1", "true", "yes")
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "Vita#Demo2026")
-ROLES = {"Patient", "Reception", "Doctor", "Admin"}
 
 login_throttle = Throttle(5, 5 * 60, 60)
 lookup_throttle = Throttle(5, 5 * 60, 60)
@@ -48,6 +49,11 @@ def client_ip(request: Request) -> str:
 
 def audit(db: Session, user: User | None, action: str, detail: str = "") -> None:
     db.add(AuditLog(user=user.email if user else "anônimo", action=action[:80], detail=detail[:200]))
+
+
+def utc_iso(ts: datetime) -> str:
+    """O SQLite devolve datetimes sem fuso (aqui sempre UTC); sem o offset o navegador lê como horário local."""
+    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).isoformat()
 
 
 # --------------------------------------------------------------------------
@@ -108,12 +114,14 @@ class LoginIn(BaseModel):
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db: DB):
     ident = body.identifier.strip().lower()
-    keys = [f"ip:{client_ip(request)}", f"id:{ident}"]
+    d = v.digits(ident)
+    # O CPF casa pelos 11 dígitos (abaixo), então "123.456.789-09", "12345678909" e "x12345678909" são a mesma conta:
+    # o limite por conta conta todas as grafias juntas, senão cada grafia ganharia um contador próprio.
+    keys = [f"ip:{client_ip(request)}", f"id:{d if len(d) == 11 else ident}"]
     wait = max(login_throttle.seconds_left(k) for k in keys)
     if wait:
         raise err(429, f"Muitas tentativas. Tente novamente em {wait}s.")
 
-    d = v.digits(ident)
     cond = User.email == ident
     if len(d) == 11:
         cond = cond | (func.replace(func.replace(User.cpf, ".", ""), "-", "") == d)
@@ -179,7 +187,7 @@ def appt_out(a: Appointment) -> dict:
 
 class BookingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    doctorId: int
+    doctorId: int = Field(ge=1, le=MAX_ID)
     patientName: str | None = Field(default=None, max_length=100)
     cpf: str | None = Field(default=None, max_length=14)
     phone: str = Field(max_length=15)
@@ -214,7 +222,7 @@ def create_appointment(body: BookingIn, request: Request, user: OptUser, db: DB)
     if user and user.role == "Patient":  # identidade vem da SESSÃO, nunca do formulário
         name, cpf, owner_id = user.name, user.cpf or "", user.id
     else:
-        name = " ".join((body.patientName or "").split())
+        name = v.clean_name(body.patientName)
         cpf = body.cpf or ""
     if not v.valid_name(name):
         raise err(422, "Informe o nome completo (apenas letras, de 3 a 100 caracteres).")
@@ -452,7 +460,7 @@ def create_block(body: BlockIn, user: Annotated[User, Depends(require("Doctor"))
 def admin_overview(user: Annotated[User, Depends(require("Admin"))], db: DB):
     users = [{"id": u.id, "name": u.name, "email": u.email, "role": u.role, "twoFactor": u.two_factor}
              for u in db.scalars(select(User).order_by(User.id))]
-    log = [{"ts": e.ts.isoformat(), "user": e.user, "action": e.action, "detail": e.detail}
+    log = [{"ts": utc_iso(e.ts), "user": e.user, "action": e.action, "detail": e.detail}
            for e in db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(10))]
     month = v.today().isoformat()[:7]
     return {"users": users, "audit": log,
@@ -462,7 +470,7 @@ def admin_overview(user: Annotated[User, Depends(require("Admin"))], db: DB):
 
 
 @router.post("/admin/users/{user_id}/reset-password")
-def reset_password(user_id: int, user: Annotated[User, Depends(require("Admin"))], db: DB):
+def reset_password(user_id: UserId, user: Annotated[User, Depends(require("Admin"))], db: DB):
     target = db.get(User, user_id)
     if not target:
         raise err(404, "Usuário não encontrado.")
@@ -472,7 +480,7 @@ def reset_password(user_id: int, user: Annotated[User, Depends(require("Admin"))
 
 
 @router.delete("/admin/users/{user_id}")
-def delete_user(user_id: int, user: Annotated[User, Depends(require("Admin"))], db: DB):
+def delete_user(user_id: UserId, user: Annotated[User, Depends(require("Admin"))], db: DB):
     target = db.get(User, user_id)
     if not target:
         raise err(404, "Usuário não encontrado.")

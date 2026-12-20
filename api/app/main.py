@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from .api import router
+from .security import secret_key
 from .seed import seed
 
 def _find_index() -> Path:
@@ -24,7 +25,7 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Strict-Transport-Security": "max-age=31536000",
 }
@@ -32,6 +33,7 @@ SECURITY_HEADERS = {
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    secret_key()  # em produção sem SECRET_KEY o app não sobe (em vez de subir e devolver 500 no primeiro login)
     seed()
     yield
 
@@ -57,4 +59,5 @@ async def guard(request: Request, call_next):
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD: hosting health checks probe with it
 def index():
-    return FileResponse(INDEX_HTML, media_type="text/html")
+    # no-cache = sempre revalida (ETag): sem isso o navegador pode guardar a página por dias depois de um deploy.
+    return FileResponse(INDEX_HTML, media_type="text/html", headers={"Cache-Control": "no-cache"})

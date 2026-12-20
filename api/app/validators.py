@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,17 +8,26 @@ STATUSES = ["Confirmado", "Aguardando", "Em atendimento", "Finalizado", "Faltou"
 INACTIVE = {"Cancelado", "Faltou"}
 CANCELLABLE = {"Confirmado", "Aguardando"}
 SLOT_VALUES = {"09:00", "10:15", "14:00", "16:30"}
-NAME_RE = re.compile(r"^[^\W\d_][\w .'’-]{2,99}$")
 EMAIL_RE = re.compile(r"^[^\s@<>\"'`,;:()\[\]\\]+@[^\s@<>\"'`,;:()\[\]\\]+\.[A-Za-z]{2,}$")
 PROTOCOL_RE = re.compile(r"^VIT-[A-Z0-9]{4,8}$")
 
 
 def digits(s) -> str:
-    return re.sub(r"\D", "", str(s or ""))
+    """Só dígitos ASCII: `\\D` entende Unicode e deixaria passar dígitos árabe-índicos, que o int() converte."""
+    return re.sub(r"[^0-9]", "", str(s or ""))
+
+
+def clean_name(s: str | None) -> str:
+    """Junta espaços e compõe os acentos (NFC): "a" + "~" colados viram o mesmo "ã" que se digita."""
+    return unicodedata.normalize("NFC", " ".join((s or "").split()))
 
 
 def valid_name(s: str) -> bool:
-    return bool(NAME_RE.match(s)) and not re.search(r"[\d_]", s)
+    """Mesma regra do front (NAME_RE no index.html): 3 a 100 caracteres, começa com letra e segue com letras de
+    qualquer alfabeto, marcas de acento, espaço e . ' ’ - (sem dígitos, sublinhado nem outros numerais)."""
+    if not 3 <= len(s) <= 100 or not s[0].isalpha():
+        return False
+    return all(c.isalpha() or unicodedata.category(c).startswith("M") or c in " .'’-" for c in s[1:])
 
 
 def valid_cpf(cpf: str) -> bool:

@@ -220,3 +220,85 @@ def test_platform_without_app_env_refuses_dev_key(monkeypatch):
         secret_key()
     monkeypatch.delenv("VERCEL")
     assert secret_key()  # local development keeps its default key
+
+
+def _reset_throttles():
+    from app.api import booking_throttle, login_throttle, lookup_throttle
+    for t in (login_throttle, lookup_throttle, booking_throttle):
+        t.fails.clear()
+        t.locked.clear()
+
+
+def test_login_lockout_follows_the_account_not_the_way_the_cpf_is_typed(client, monkeypatch):
+    # The CPF login matches on the 11 digits, so "123.456.789-09", "12345678909" and "x12345678909" are one account:
+    # each spelling must not get its own counter, or a single account could be tried with unlimited spellings.
+    _reset_throttles()
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    spellings = ["12345678909", "123.456.789-09", "x12345678909", "a.123.456.789-09", "12345678909y", "z-12345678909"]
+    codes = [client.post("/api/auth/login", json={"identifier": s, "password": "errada"},
+                         headers={**H, "X-Forwarded-For": f"203.0.113.{i}"}).status_code  # a new IP each time
+             for i, s in enumerate(spellings)]
+    assert codes[:5] == [401] * 5 and codes[5] == 429
+    _reset_throttles()
+
+
+def test_audit_timestamps_say_they_are_utc(client):
+    _reset_throttles()
+    assert login(client, "admin@vitamed.com").status_code == 200
+    ts = client.get("/api/admin/overview").json()["audit"][0]["ts"]
+    # SQLite hands back naive datetimes; without the offset the browser would read them as local time.
+    assert ts.endswith("+00:00") or ts.endswith("Z"), ts
+
+
+def test_only_ascii_digits_count_as_digits_and_names_are_letters():
+    assert v.digits("٥٢٩٩٨٢٢٤٧٢٥ 12") == "12"  # Arabic-Indic digits are not CPF digits
+    assert not v.valid_cpf("٥٢٩٩٨٢٢٤٧٢٥")
+    assert not v.valid_name("²ab") and not v.valid_name("Ana ② Souza") and not v.valid_name("Maria_Souza")
+    assert not v.valid_name("Maria2 Souza") and not v.valid_name("Ma") and not v.valid_name("x" * 101)
+    for ok in ("João da Silva", "Joa\u0303o da Silva", "Zoë Ünal", "O’Connor", "Ana-Beatriz D'Ávila", "李雷 王"):
+        assert v.valid_name(ok), ok
+
+
+def test_decomposed_accents_are_stored_composed(client):
+    _reset_throttles()
+    client.post("/api/auth/logout", headers=H)
+    doc = client.get("/api/doctors").json()[3]
+    d = next_date(doc)
+    r = client.post("/api/appointments", json=booking(doc, d, patientName="Joa\u0303o  Dias", cpf="111.444.777-35"), headers=H)
+    assert r.status_code == 201, r.text  # the browser accepts a pasted "a" + "~", so the API must too
+    shown = client.post("/api/appointments/lookup", json={"protocol": r.json()["protocol"], "cpf": "11144477735"}, headers=H)
+    assert shown.json()["patientName"] == "João D."  # NFC: one code point for "ã"
+
+
+def test_index_is_revalidated_and_headers_are_sane(client):
+    page = client.get("/")
+    # no Cache-Control + Last-Modified lets browsers keep a stale page for days after a deploy (no CDN on Render)
+    assert page.headers["cache-control"] == "no-cache"
+    api = client.get("/api/healthz")
+    assert api.headers["cache-control"] == "no-store"
+    for r in (page, api):
+        assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+        assert "interest-cohort" not in r.headers["permissions-policy"]  # FLoC is gone: browsers warn about the token
+
+
+def test_startup_refuses_to_run_without_secret_key_in_production(monkeypatch):
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(RuntimeError):
+        with TestClient(app):
+            pass
+
+
+def test_ids_beyond_the_database_integer_are_422_not_500(client):
+    """INTEGER do PostgreSQL acaba em 2**31-1 e o do SQLite em 2**63-1: acima disso a consulta falhava (erro 500)."""
+    _reset_throttles()
+    assert login(client, "admin@vitamed.com").status_code == 200
+    for uid in (2**31, 10**30):
+        assert client.post(f"/api/admin/users/{uid}/reset-password", headers=H).status_code == 422
+        assert client.delete(f"/api/admin/users/{uid}", headers=H).status_code == 422
+    assert client.delete("/api/admin/users/999999", headers=H).status_code == 404
+    client.post("/api/auth/logout", headers=H)
+    doc = client.get("/api/doctors").json()[0]
+    for did in (2**31, 10**30, 0, -5):
+        r = client.post("/api/appointments", json=booking(doc, next_date(doc), doctorId=did), headers=H)
+        assert r.status_code == 422

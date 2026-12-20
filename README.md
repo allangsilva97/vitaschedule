@@ -8,7 +8,7 @@ Sistema de agendamento e gestão de pacientes para clínicas: front em um único
 
 ## O que tem
 
-- **Paciente:** agenda consultas, cancela as próprias e acompanha o status.
+- **Paciente:** agenda consultas, remarca ou cancela as próprias e acompanha o status.
 - **Recepção:** agenda presencialmente, atualiza status e vê a agenda de todos os profissionais.
 - **Médico(a):** vê só os próprios pacientes e prontuários e bloqueia a própria agenda.
 - **Administrador:** gerencia usuários, vê a auditoria e o status de conformidade.
@@ -25,7 +25,8 @@ SEED_DEMO=true .venv/Scripts/uvicorn app.main:app --reload                  # ht
 .venv/Scripts/python -m pytest                                              # testes
 ```
 
-Variáveis: `DATABASE_URL` (Postgres em produção), `SECRET_KEY` (obrigatória com `APP_ENV=production`),
+Variáveis: `DATABASE_URL` (Postgres em produção), `SECRET_KEY` (obrigatória com `APP_ENV=production` e também na
+Vercel/Render, que contam como produção; sem ela o app não sobe),
 `SEED_DEMO` (cria contas/dados fictícios se o banco estiver vazio), `DEMO_PASSWORD`,
 `TRUSTED_PROXY_HOPS` (quantos proxies de confiança ficam na frente; padrão 0, usado só para o IP dos limitadores).
 Nova migração: `alembic revision --autogenerate -m "descrição"`.
@@ -51,6 +52,7 @@ A caixa de demonstração e as contas só existem com `SEED_DEMO=true` no servid
 
 ```
 index.html      front (HTML + CSS compilado + JavaScript)
+api/index.html  cópia do index.html feita pelo build (deploy com Root Directory = api); não edite à mão
 api/            FastAPI + SQLAlchemy + Alembic (migrações em api/alembic)
 render.yaml     deploy no Render (web + Postgres)
 build/          ferramenta de build (Tailwind + hashes da CSP)
@@ -83,7 +85,12 @@ Com **Root Directory = `api`** a API só enxerga a pasta `api/`, por isso `npm r
 
 ## Hospedagem
 
-- **GitHub Pages:** funciona, mas não aceita cabeçalhos HTTP personalizados. O código anti-iframe do
-  próprio `index.html` cobre o clickjacking nesse caso.
-- **Netlify / Cloudflare Pages:** o arquivo `_headers` já aplica `frame-ancestors`, `nosniff`, HSTS e outros.
+O front só funciona junto da API, na mesma origem (`connect-src 'self'`, cookie `SameSite=Strict`, sem CORS): hospede
+tudo pelo FastAPI (Render ou Vercel, acima). Só arquivos estáticos (GitHub Pages, Netlify, Cloudflare Pages) não bastam:
+a página abre, mas os pedidos a `/api` não têm para onde ir, a menos que a hospedagem encaminhe `/api/*` para a API.
+
+- **Netlify / Cloudflare Pages** (com `/api/*` encaminhado para a API): o arquivo `_headers` já aplica
+  `frame-ancestors`, `nosniff`, HSTS e outros.
+- **GitHub Pages** não aceita cabeçalhos HTTP personalizados nem encaminha `/api`. O código anti-iframe do próprio
+  `index.html` cobre o clickjacking.
 - Sempre sirva por **HTTPS**.

@@ -18,7 +18,7 @@ senha de demonstração é pública.
 
 - **Sem XSS:** todo texto vindo de formulário é escapado (`esc()`) ou inserido por `textContent`; não há
   `eval`, `document.write` nem handlers inline (`onclick=`); os eventos usam `data-action` com delegação.
-  Revisadas as 133 interpolações de template do script: as que vão para HTML passam por `esc()` ou são
+  Revisadas todas as interpolações de template do script: as que vão para HTML passam por `esc()` ou são
   números e constantes.
 - **CSP rígida** (via `<meta>`): `default-src 'none'`; scripts liberados só por hash SHA-256 e estilos por hash
   mais as folhas do Font Awesome e do Google Fonts; sem `unsafe-inline` nem `unsafe-eval`;
@@ -30,7 +30,7 @@ senha de demonstração é pública.
   hash quando a conta não existe, mensagem genérica de erro, limite de tentativas por IP e por conta, sessão em
   JWT num cookie `HttpOnly` de 15 min deslizantes e logout por inatividade.
 - **Controle de acesso no servidor (RBAC):** cada rota confere o perfil; o médico vê só os próprios pacientes;
-  o paciente cancela só as próprias consultas; o último administrador não pode ser removido. O front só esconde
+  o paciente cancela e remarca só as próprias consultas; o último administrador não pode ser removido. O front só esconde
   botões por conveniência.
 - **IP do cliente nos limitadores:** com `TRUSTED_PROXY_HOPS=N` vale a N-ésima entrada de `X-Forwarded-For`
   contada da direita (a que o proxy de confiança acrescentou). Nunca use `--forwarded-allow-ips='*'` no uvicorn:
@@ -45,7 +45,8 @@ senha de demonstração é pública.
 | Ponto | Por quê |
 | --- | --- |
 | Limite de tentativas entre várias instâncias | O limitador vive na memória de cada instância; com mais de uma, o limite real é maior. Use um armazenamento compartilhado (Redis). |
-| Bloqueio de conta por terceiros | O limite por conta (`id:`) trava o login de qualquer e-mail após 5 erros seguidos, mesmo vindo de outra pessoa. |
+| Bloqueio de conta por terceiros | O limite por conta (`id:`) trava o login de qualquer e-mail ou CPF (em qualquer formatação) após 5 erros seguidos, mesmo vindo de outra pessoa. |
+| Logout não revoga a sessão | O logout apaga o cookie, mas o JWT já emitido continua válido até expirar (no máximo 15 min). Revogar exigiria uma lista no banco. |
 | Criptografia em repouso | Depende do provedor do Postgres. |
 | Auditoria imutável | A trilha fica numa tabela comum do banco, que um administrador do banco pode alterar. |
 | 2FA | A coluna "2FA" é só visual. |
@@ -56,11 +57,11 @@ senha de demonstração é pública.
 ## Checklist antes de usar com dados reais
 
 1. Definir `SEED_DEMO=false`, remover as contas e a senha de demonstração e criar usuários de verdade.
-2. Definir `APP_ENV=production` e um `SECRET_KEY` aleatório (o app não sobe sem ele).
+2. Definir `APP_ENV=production` e um `SECRET_KEY` aleatório (o app não sobe sem ele; na Vercel e no Render isso vale mesmo sem `APP_ENV`).
 3. Definir `TRUSTED_PROXY_HOPS` conforme os proxies na frente do app e conferir nos logs o IP gravado.
 4. Ativar 2FA de verdade e um limitador compartilhado se houver mais de uma instância.
 5. Criptografar o banco, fazer backup e manter uma trilha de auditoria imutável.
-6. Servir só por HTTPS e enviar os cabeçalhos do `_headers` se o front ficar em outro host.
+6. Servir só por HTTPS. A API já envia os cabeçalhos de segurança; use o `_headers` se uma hospedagem estática ficar na frente (com `/api/*` encaminhado para a API).
 7. Hospedar fontes e ícones localmente e revisar a base legal e o consentimento (LGPD).
 
 ## Dependências
